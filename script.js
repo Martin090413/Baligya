@@ -132,9 +132,9 @@ function inDateRange(date, from, to) {
 function renderTransactions() {
   const sorted = [...transactions].sort((a,b) => b.date.localeCompare(a.date) || b.id-a.id);
   $("transactionRows").innerHTML = sorted.map(t => {
-    const label = t.type === "sale" ? "Sale" : t.type === "stock-in" ? "Stock in" : "Adjustment";
-    const amount = t.type === "sale" ? peso(t.amount) : "—";
-    const person = t.type === "sale" ? (t.customerName || "Not provided") : (t.customerName || t.note || "—");
+    const label = t.type === "sale" ? "Purchase" : t.type === "lend" ? "Lend" : t.type === "stock-in" ? "Stock in" : "Adjustment";
+    const amount = (t.type === "sale" || t.type === "lend") ? peso(t.amount) : "—";
+    const person = t.type === "sale" || t.type === "lend" ? (t.customerName || "Not provided") : (t.customerName || t.note || "—");
     return `<tr><td>${escapeHTML(t.date)}</td><td><span class="type-pill type-${t.type}">${label}</span></td>
       <td>${escapeHTML(person)}</td><td>${escapeHTML(t.productName)}</td><td>${Number(t.quantity).toLocaleString("en-PH")}</td><td>${amount}</td></tr>`;
   }).join("");
@@ -148,16 +148,37 @@ function getReportData() {
 }
 function renderReport() {
   const period = getReportData();
-  const sales = period.filter(t => t.type === "sale");
+  const purchases = period.filter(t => t.type === "sale");
+  const lends = period.filter(t => t.type === "lend");
   const stockIns = period.filter(t => t.type === "stock-in");
-  const revenue = sales.reduce((sum,t) => sum + Number(t.amount || 0), 0);
-  const sold = sales.reduce((sum,t) => sum + Number(t.quantity), 0);
-  const received = stockIns.reduce((sum,t) => sum + Number(t.quantity), 0);
-  $("reportRevenue").textContent = peso(revenue);
-  $("reportItemsSold").textContent = sold.toLocaleString("en-PH");
-  $("reportStockIn").textContent = received.toLocaleString("en-PH");
+  const purchaseTotal = purchases.reduce((sum,t) => sum + Number(t.amount || 0), 0);
+  const lendTotal = lends.reduce((sum,t) => sum + Number(t.amount || 0), 0);
+  const purchasedQty = purchases.reduce((sum,t) => sum + Number(t.quantity), 0);
+  const lentQty = lends.reduce((sum,t) => sum + Number(t.quantity), 0);
+  $("reportRevenue").textContent = peso(purchaseTotal);
+  $("reportItemsSold").textContent = purchasedQty.toLocaleString("en-PH");
+  $("reportStockIn").textContent = lentQty.toLocaleString("en-PH");
+
+  const purchaseRows = [...purchases].sort((a,b) => a.date.localeCompare(b.date) || a.id-b.id);
+  $("purchaseDetailRows").innerHTML = purchaseRows.map(t => {
+    const unitPrice = Number(t.unitPrice || 0);
+    const total = Number(t.amount || (unitPrice * Number(t.quantity)));
+    return `<tr><td>${escapeHTML(t.date)}</td><td>${escapeHTML((t.customerName || "").trim() || "Name not provided")}</td><td>${escapeHTML(t.productName)}</td><td>${Number(t.quantity).toLocaleString("en-PH")}</td><td class="price">${peso(unitPrice)}</td><td class="price">${peso(total)}</td></tr>`;
+  }).join("");
+  $("purchaseDetailEmpty").hidden = purchaseRows.length > 0;
+  $("purchaseReportFoot").textContent = `${purchases.length} purchase transaction${purchases.length===1?"":"s"} · ${purchasedQty.toLocaleString("en-PH")} item(s) · PURCHASE TOTAL: ${peso(purchaseTotal)}`;
+
+  const lendRows = [...lends].sort((a,b) => a.date.localeCompare(b.date) || a.id-b.id);
+  $("lendDetailRows").innerHTML = lendRows.map(t => {
+    const unitPrice = Number(t.unitPrice || 0);
+    const total = Number(t.amount || (unitPrice * Number(t.quantity)));
+    return `<tr><td>${escapeHTML(t.date)}</td><td>${escapeHTML((t.customerName || "").trim() || "Name not provided")}</td><td>${escapeHTML(t.productName)}</td><td>${Number(t.quantity).toLocaleString("en-PH")}</td><td class="price">${peso(unitPrice)}</td><td class="price">${peso(total)}</td></tr>`;
+  }).join("");
+  $("lendDetailEmpty").hidden = lendRows.length > 0;
+  $("lendReportFoot").textContent = `${lends.length} lend transaction${lends.length===1?"":"s"} · ${lentQty.toLocaleString("en-PH")} item(s) · LEND TOTAL VALUE: ${peso(lendTotal)}`;
+
   const grouped = new Map();
-  for (const sale of sales) {
+  for (const sale of purchases) {
     const key = sale.productId;
     const current = grouped.get(key) || { name: sale.productName, quantity: 0, revenue: 0 };
     current.quantity += Number(sale.quantity);
@@ -167,23 +188,7 @@ function renderReport() {
   const reportRows = [...grouped.values()].sort((a,b) => b.revenue-a.revenue);
   $("reportRows").innerHTML = reportRows.map(r => `<tr><td>${escapeHTML(r.name)}</td><td>${r.quantity.toLocaleString("en-PH")}</td><td class="price">${peso(r.revenue)}</td></tr>`).join("");
   $("reportEmpty").hidden = reportRows.length > 0;
-  $("reportFoot").textContent = `${period.length} transaction${period.length===1?"":"s"} in selected period · ${sales.length} sale${sales.length===1?"":"s"}`;
-
-  const byCustomer = new Map();
-  for (const sale of sales) {
-    const customer = (sale.customerName || "").trim() || "Name not provided";
-    const item = byCustomer.get(customer) || { count: 0, quantity: 0, total: 0 };
-    item.count += 1;
-    item.quantity += Number(sale.quantity);
-    item.total += Number(sale.amount || 0);
-    byCustomer.set(customer, item);
-  }
-  const customerRows = [...byCustomer.entries()].sort((a,b) => b[1].total-a[1].total);
-  $("customerReportRows").innerHTML = customerRows.map(([name, item]) =>
-    `<tr><td><strong>${escapeHTML(name)}</strong></td><td>${item.count}</td><td>${item.quantity.toLocaleString("en-PH")}</td><td class="price">${peso(item.total)}</td></tr>`
-  ).join("");
-  $("customerReportEmpty").hidden = customerRows.length > 0;
-  $("customerReportFoot").textContent = `${customerRows.length} customer${customerRows.length===1?"":"s"} · Combined purchases: ${peso(customerRows.reduce((sum, row) => sum + row[1].total, 0))}`;
+  $("reportFoot").textContent = `${period.length} total transaction${period.length===1?"":"s"} in selected period · ${stockIns.length} stock-in record${stockIns.length===1?"":"s"}`;
 }
 async function refreshAll() {
   [products, transactions] = await Promise.all([getAll(PRODUCT_STORE), getAll(TRANSACTION_STORE)]);
@@ -253,16 +258,21 @@ $("txCustomer").required = true;
 $("txType").addEventListener("change", () => {
   const type = $("txType").value;
   const isSale = type === "sale";
+  const isLend = type === "lend";
   $("customerField").querySelector("label").innerHTML = isSale
-    ? 'Purchaser / customer name <span class="required" id="customerRequired">*</span>'
-    : 'Supplier / source name (optional)';
-  $("txCustomer").placeholder = isSale ? "Enter purchaser's full name" : "Enter supplier or source name";
-  $("txCustomer").required = isSale;
-  $("txHelp").textContent = type === "sale"
-    ? "A sale records revenue using the product's current price and subtracts the quantity from stock."
-    : type === "stock-in"
-      ? "Stock in adds the quantity to the product's current stock."
-      : "Adjustment sets the product's stock to the quantity entered. Enter the new total stock count.";
+    ? 'Purchaser name <span class="required">*</span>'
+    : isLend
+      ? 'Lender name <span class="required">*</span>'
+      : 'Supplier / source name (optional)';
+  $("txCustomer").placeholder = isSale ? "Enter purchaser's full name" : isLend ? "Enter lender's full name" : "Enter supplier or source name";
+  $("txCustomer").required = isSale || isLend;
+  $("txHelp").textContent = isSale
+    ? "A purchase records its total value using the product's current price and subtracts the quantity from stock."
+    : isLend
+      ? "A lend records the value of items lent and subtracts the quantity from available stock. Record a separate stock-in transaction when items are returned."
+      : type === "stock-in"
+        ? "Stock in adds the quantity to the product's current stock."
+        : "Adjustment sets the product's stock to the quantity entered. Enter the new total stock count.";
   $("txQuantity").min = type === "adjustment" ? "0" : "1";
 });
 $("transactionForm").addEventListener("submit", async event => {
@@ -274,11 +284,11 @@ $("transactionForm").addEventListener("submit", async event => {
   if (!product || !date || !Number.isInteger(quantity) || quantity < (type === "adjustment" ? 0 : 1)) {
     toast("Choose a product, date, and valid whole-number quantity."); return;
   }
-  if (type === "sale" && !customerName) {
-    toast("Enter the purchaser or customer's name."); $("txCustomer").focus(); return;
+  if ((type === "sale" || type === "lend") && !customerName) {
+    toast(type === "sale" ? "Enter the purchaser's name." : "Enter the lender's name."); $("txCustomer").focus(); return;
   }
   let newStock = Number(product.stock);
-  if (type === "sale") newStock -= quantity;
+  if (type === "sale" || type === "lend") newStock -= quantity;
   if (type === "stock-in") newStock += quantity;
   if (type === "adjustment") newStock = quantity;
   if (newStock < 0) { toast(`Not enough stock. Only ${product.stock} available.`); return; }
@@ -287,7 +297,7 @@ $("transactionForm").addEventListener("submit", async event => {
     customerName,
     note: $("txNote").value.trim(),
     unitPrice: Number(product.price),
-    amount: type === "sale" ? Number((quantity * Number(product.price)).toFixed(2)) : 0
+    amount: (type === "sale" || type === "lend") ? Number((quantity * Number(product.price)).toFixed(2)) : 0
   };
   try {
     // Save the stock change and transaction together so one cannot be saved without the other.
@@ -304,7 +314,7 @@ $("transactionForm").addEventListener("submit", async event => {
     $("txQuantity").value = 1;
     $("txType").value = "sale";
     $("txCustomer").required = true;
-    $("customerField").querySelector("label").innerHTML = 'Purchaser / customer name <span class="required" id="customerRequired">*</span>';
+    $("customerField").querySelector("label").innerHTML = 'Purchaser name <span class="required">*</span>';
     $("txCustomer").placeholder = "Enter purchaser's full name";
     $("txHelp").textContent = "A sale records revenue using the product's current price and subtracts the quantity from stock.";
     await refreshAll();
@@ -318,35 +328,27 @@ $("reportTo").addEventListener("change", renderReport);
 $("resetDates").addEventListener("click", () => { $("reportFrom").value = ""; $("reportTo").value = ""; renderReport(); });
 $("exportReport").addEventListener("click", () => {
   const period = getReportData();
-  const sales = period.filter(t => t.type === "sale");
-  const grouped = new Map();
-  for (const sale of sales) {
-    const row = grouped.get(sale.productId) || { name: sale.productName, quantity: 0, revenue: 0 };
-    row.quantity += Number(sale.quantity); row.revenue += Number(sale.amount || 0); grouped.set(sale.productId, row);
-  }
-  const customerTotals = new Map();
-  for (const sale of sales) {
-    const customer = (sale.customerName || "").trim() || "Name not provided";
-    const item = customerTotals.get(customer) || { transactions: 0, quantity: 0, total: 0 };
-    item.transactions += 1; item.quantity += Number(sale.quantity); item.total += Number(sale.amount || 0);
-    customerTotals.set(customer, item);
-  }
+  const purchases = period.filter(t => t.type === "sale");
+  const lends = period.filter(t => t.type === "lend");
+  const purchaseTotal = purchases.reduce((sum,t) => sum + Number(t.amount || 0), 0);
+  const lendTotal = lends.reduce((sum,t) => sum + Number(t.amount || 0), 0);
   const csvRows = [
-    ["CUSTOMER PURCHASE TOTALS", "", "", ""],
-    ["Purchaser / customer", "Transactions", "Items purchased", "Total purchase (PHP)"],
-    ...[...customerTotals.entries()].map(([name, r]) => [name, r.transactions, r.quantity, r.total.toFixed(2)]),
+    ["PURCHASE REPORT"],
+    ["Date", "Purchaser name", "Item purchased", "Quantity", "Unit price (PHP)", "Purchase total (PHP)"],
+    ...purchases.map(t => [t.date, (t.customerName || "").trim() || "Name not provided", t.productName, t.quantity, Number(t.unitPrice || 0).toFixed(2), Number(t.amount || 0).toFixed(2)]),
+    ["", "", "", "", "PURCHASE GRAND TOTAL", purchaseTotal.toFixed(2)],
     [],
-    ["SALES BY PRODUCT", "", "", ""],
-    ["Product","Units sold","Revenue (PHP)"],
-    ...[...grouped.values()].map(r => [r.name,r.quantity,r.revenue.toFixed(2)])
+    ["LEND REPORT"],
+    ["Date", "Lender name", "Item lent", "Quantity", "Unit price (PHP)", "Lend value (PHP)"],
+    ...lends.map(t => [t.date, (t.customerName || "").trim() || "Name not provided", t.productName, t.quantity, Number(t.unitPrice || 0).toFixed(2), Number(t.amount || 0).toFixed(2)]),
+    ["", "", "", "", "LEND GRAND TOTAL VALUE", lendTotal.toFixed(2)]
   ];
-  const csv = csvRows.map(row => row.map(value => `"${String(value).replace(/"/g,'""')}"`).join(",")).join("\r\n");
+  const csv = csvRows.map(row => row.map(value => `"${String(value ?? "").replace(/"/g,'""')}"`).join(",")).join("\r\n");
   const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
-  const link = document.createElement("a"); link.href = url; link.download = "stockroom-sales-report.csv"; link.click();
+  const link = document.createElement("a"); link.href = url; link.download = "stockroom-purchase-and-lend-reports.csv"; link.click();
   URL.revokeObjectURL(url);
 });
-
 (async () => {
   try {
     if (!("indexedDB" in window)) throw new Error("Browser storage unavailable");
